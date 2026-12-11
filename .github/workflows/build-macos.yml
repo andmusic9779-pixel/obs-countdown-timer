@@ -1,0 +1,39 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: Build for macOS (Apple Silicon)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show tools
+        run: |
+          xcodebuild -version
+          cmake --version
+
+      - name: Configure
+        run: cmake --preset macos
+
+      - name: Build
+        run: cmake --build --preset macos
+
+      - name: Package
+        run: |
+          cmake --install build_macos --config RelWithDebInfo --prefix "$PWD/release"
+          cd release
+          ditto -c -k --keepParent obs-countdown-timer.plugin obs-countdown-timer-plugin.zip
+          ls -la
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-countdown-timer-macos-arm64
+          path: |
+            release/obs-countdown-timer.pkg
+            release/obs-countdown-timer-plugin.zip
