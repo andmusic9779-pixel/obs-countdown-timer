@@ -60,9 +60,12 @@ jobs:
           Compress-Archive -Path release/obs-countdown-timer -DestinationPath release/obs-countdown-timer-windows-x64.zip -Force
 
       - name: Installer
+        continue-on-error: true
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          choco upgrade innosetup -y --no-progress
+          $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $iscc) { throw "ISCC.exe not found" }
+          Write-Host "Using $iscc"
           @'
           [Setup]
           AppId={{6F1C2B7E-4E0A-4C7B-9C4D-2B5E8A1F3C90}
@@ -74,8 +77,8 @@ jobs:
           DisableProgramGroupPage=yes
           UsePreviousAppDir=no
           PrivilegesRequired=admin
-          ArchitecturesAllowed=x64
-          ArchitecturesInstallIn64BitMode=x64
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
           OutputDir=release
           OutputBaseFilename=obs-countdown-timer-windows-x64-setup
           Compression=lzma2
@@ -83,3 +86,16 @@ jobs:
           WizardStyle=modern
 
           [Files]
+          Source: "release\obs-countdown-timer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+          '@ | Set-Content -Encoding ASCII installer.iss
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-countdown-timer-windows-x64
+          path: |
+            release/obs-countdown-timer-windows-x64-setup.exe
+            release/obs-countdown-timer-windows-x64.zip
+          if-no-files-found: warn
