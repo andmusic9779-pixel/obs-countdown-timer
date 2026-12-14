@@ -19,8 +19,13 @@ the Free Software Foundation; either version 2 of the License, or
 #include <cstdio>
 #include <mutex>
 
-/* The FreeType 2 text source (the "Text" source on macOS and Linux). */
+/* The text source that draws the digits: OBS's own "Text" source on each
+ * platform. GDI+ on Windows, FreeType 2 on macOS and Linux. */
+#ifdef _WIN32
+#define TEXT_SOURCE_ID "text_gdiplus_v3"
+#else
 #define TEXT_SOURCE_ID "text_ft2_source_v2"
+#endif
 
 #define S_MINUTES "minutes"
 #define S_SECONDS "seconds"
@@ -36,7 +41,9 @@ the Free Software Foundation; either version 2 of the License, or
 #define NS_PER_SEC INT64_C(1000000000)
 #define NS_PER_MS INT64_C(1000000)
 
-#ifdef __APPLE__
+#if defined(_WIN32)
+#define DEFAULT_FACE "Arial"
+#elif defined(__APPLE__)
 #define DEFAULT_FACE "Helvetica"
 #else
 #define DEFAULT_FACE "Sans Serif"
@@ -102,15 +109,21 @@ void format_mmss(int64_t secs, char *buf, size_t size)
 	snprintf(buf, size, "%02" PRId64 ":%02" PRId64, secs / 60, secs % 60);
 }
 
-obs_data_t *style_from_settings(obs_data_t *settings)
+void copy_font(obs_data_t *settings, obs_data_t *style)
 {
-	obs_data_t *style = obs_data_create();
-
 	obs_data_t *font = obs_data_get_obj(settings, S_FONT);
 	if (font) {
 		obs_data_set_obj(style, S_FONT, font);
 		obs_data_release(font);
 	}
+}
+
+/* Settings for the FreeType 2 text source (macOS, Linux). Our settings use the
+ * same keys, so they are passed through. */
+[[maybe_unused]] obs_data_t *ft2_style(obs_data_t *settings)
+{
+	obs_data_t *style = obs_data_create();
+	copy_font(settings, style);
 	obs_data_set_int(style, S_COLOR1, obs_data_get_int(settings, S_COLOR1));
 	obs_data_set_int(style, S_COLOR2, obs_data_get_int(settings, S_COLOR2));
 	obs_data_set_bool(style, S_OUTLINE, obs_data_get_bool(settings, S_OUTLINE));
@@ -120,6 +133,55 @@ obs_data_t *style_from_settings(obs_data_t *settings)
 	obs_data_set_bool(style, "from_file", false);
 	obs_data_set_bool(style, "log_mode", false);
 	return style;
+}
+
+/* 0xAABBGGRR color with alpha -> 0xBBGGRR color and 0-100 opacity. */
+void split_color(uint32_t abgr, int64_t &color, int64_t &opacity)
+{
+	color = abgr & 0xFFFFFF;
+	opacity = ((abgr >> 24) * 100 + 127) / 255;
+}
+
+/* Settings for the GDI+ text source (Windows). Colors are converted to its
+ * color + opacity pair, and two different colors turn on its top-to-bottom
+ * gradient, like the FreeType 2 source. GDI+ has no drop shadow. */
+[[maybe_unused]] obs_data_t *gdiplus_style(obs_data_t *settings)
+{
+	obs_data_t *style = obs_data_create();
+	copy_font(settings, style);
+
+	uint32_t c1 = (uint32_t)obs_data_get_int(settings, S_COLOR1);
+	uint32_t c2 = (uint32_t)obs_data_get_int(settings, S_COLOR2);
+	int64_t color, opacity, color2, opacity2;
+	split_color(c1, color, opacity);
+	split_color(c2, color2, opacity2);
+	obs_data_set_int(style, "color", color);
+	obs_data_set_int(style, "opacity", opacity);
+	obs_data_set_bool(style, "gradient", c1 != c2);
+	obs_data_set_int(style, "gradient_color", color2);
+	obs_data_set_int(style, "gradient_opacity", opacity2);
+	obs_data_set_double(style, "gradient_dir", 90.0);
+
+	obs_data_set_bool(style, "outline", obs_data_get_bool(settings, S_OUTLINE));
+	obs_data_set_int(style, "outline_color", 0x000000);
+	obs_data_set_int(style, "outline_opacity", 100);
+	obs_data_set_int(style, "outline_size", 4);
+
+	obs_data_set_bool(style, S_ANTIALIASING, obs_data_get_bool(settings, S_ANTIALIASING));
+	obs_data_set_bool(style, "read_from_file", false);
+	obs_data_set_bool(style, "chatlog", false);
+	obs_data_set_bool(style, "extents", false);
+	obs_data_set_bool(style, "vertical", false);
+	return style;
+}
+
+obs_data_t *style_from_settings(obs_data_t *settings)
+{
+#ifdef _WIN32
+	return gdiplus_style(settings);
+#else
+	return ft2_style(settings);
+#endif
 }
 
 /* ---------------------------------------------------------------------- */
@@ -412,7 +474,9 @@ obs_properties_t *countdown_properties(void *)
 	obs_properties_add_color_alpha(props, S_COLOR1, obs_module_text("Color1"));
 	obs_properties_add_color_alpha(props, S_COLOR2, obs_module_text("Color2"));
 	obs_properties_add_bool(props, S_OUTLINE, obs_module_text("Outline"));
+#ifndef _WIN32 /* the Windows text source has no drop shadow */
 	obs_properties_add_bool(props, S_DROP_SHADOW, obs_module_text("DropShadow"));
+#endif
 	obs_properties_add_bool(props, S_ANTIALIASING, obs_module_text("Antialiasing"));
 
 	return props;
